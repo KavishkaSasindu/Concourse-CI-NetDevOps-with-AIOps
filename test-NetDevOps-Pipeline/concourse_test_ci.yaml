@@ -1,4 +1,4 @@
 groups:
   - name: init
     jobs:
-      - init-job
+      - init-job-test
