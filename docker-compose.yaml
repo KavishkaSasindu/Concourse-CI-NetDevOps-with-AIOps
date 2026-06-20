@@ -1,0 +1,47 @@
+services:
+  concourse-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: concourse
+      POSTGRES_PASSWORD: concourse_pass
+      POSTGRES_USER: concourse_user
+    volumes:
+      - concourse-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U concourse_user -d concourse"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+  concourse:
+    image: concourse/concourse
+    # It stays exactly right here, right under the image
+    command: quickstart
+    privileged: true
+
+    depends_on:
+      concourse-db:
+        condition: service_healthy
+
+    ports:
+      - "8080:8080"
+
+    environment:
+      CONCOURSE_POSTGRES_HOST: concourse-db
+      CONCOURSE_POSTGRES_USER: concourse_user
+      CONCOURSE_POSTGRES_PASSWORD: concourse_pass
+      CONCOURSE_POSTGRES_DATABASE: concourse
+      CONCOURSE_EXTERNAL_URL: http://192.168.174.130:8080
+      CONCOURSE_ADD_LOCAL_USER: test:test
+      CONCOURSE_MAIN_TEAM_LOCAL_USER: test
+      
+      # --- The Working Network Fixes ---
+      # Notice how they all have "CONCOURSE_WORKER_" now because of "command: quickstart"
+      CONCOURSE_WORKER_RUNTIME: containerd
+      CONCOURSE_WORKER_CONTAINERD_ALLOW_HOST_ACCESS: "true"
+      CONCOURSE_WORKER_CONTAINERD_DNS_PROXY_ENABLE: "true"
+      CONCOURSE_WORKER_CONTAINERD_DNS_SERVER: "8.8.8.8"
+      CONCOURSE_WORKER_CONTAINERD_NETWORK_POOL: "10.254.0.0/16"
+
+volumes:
+  concourse-db-data:

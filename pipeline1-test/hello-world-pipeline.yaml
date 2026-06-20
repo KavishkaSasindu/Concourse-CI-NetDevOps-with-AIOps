@@ -1,0 +1,69 @@
+groups:
+  - name: demo
+    jobs:
+      - hello-world
+  - name: test
+    jobs:
+      - test-pipeline
+      - build-image
+
+jobs:
+  - name: hello-world
+    plan:
+      - task: say-hello
+        config:
+          platform: linux
+
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "Hello World From Concourse CI"
+
+
+  # -----------------------------------------
+  # CI-PIPELINE GROUP JOBS
+  # -----------------------------------------
+
+  - name: test-pipeline
+    plan:
+      - task: testing-pipeline
+        config:
+          platform: linux
+
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "Testing Pipeline"
+
+  - name: build-image
+    plan:
+      - task: build_code
+        config:
+          platform: linux
+
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "build code"
+
