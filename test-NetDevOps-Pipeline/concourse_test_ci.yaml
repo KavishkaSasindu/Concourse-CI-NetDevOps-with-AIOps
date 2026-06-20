@@ -1,0 +1,4 @@
+groups:
+  - name: init
+    jobs:
+      - init-job
