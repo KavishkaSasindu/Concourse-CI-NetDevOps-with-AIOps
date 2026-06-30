@@ -1,4 +1,103 @@
 groups:
-  - name: init
+  - name: netdevops
     jobs:
-      - init-job-test
+      - clone-source-code
+      - check-containerlab
+      - set-environment
+
+resources:
+  - name: net-devops-ai-repo
+    type: git
+    source:
+      uri: https://github.com/KavishkaSasindu/NetDevOps_with_AIOps.git
+      branch: non-prod
+
+jobs:
+  - name: clone-source-code
+    plan:
+      - get: net-devops-ai-repo
+        trigger: true
+
+      - task: show-repo-files
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          inputs:
+            - name: net-devops-ai-repo
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "Repository contents"
+                ls -la net-devops-ai-repo
+
+  - name: check-containerlab
+    plan:
+      - get: net-devops-ai-repo
+        passed: [clone-source-code]
+
+      - task: show-containerlab-files
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          inputs:
+            - name: net-devops-ai-repo
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "files in containerlab"
+                cd net-devops-ai-repo/containerlab
+                ls -l
+
+      - task: install-python
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "Installing python"
+                apk add --no-cache python3
+                python3 --version
+
+  - name: set-environment
+    plan:
+      - get: net-devops-ai-repo
+        passed: [clone-source-code]
+
+      - task: install-env
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: alpine
+
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                echo "Installing Python Again..."
+                apk add --no-cache python3
+                python3 --version
+
