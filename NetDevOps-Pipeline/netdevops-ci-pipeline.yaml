@@ -5,6 +5,7 @@ groups:
       - batfish-test
       - batfish_snap_generator
       - get-harbor-latest-artifacts
+      - model-analyse
 
 resources:
   - name: net-devops-ai-repo
@@ -73,11 +74,11 @@ jobs:
       - get: net-devops-ai-repo
         trigger: true
         passed: [check-pipeline, batfish-test]
-        
+
       - task: batfish-snapshot-generate
         config:
           platform: linux
-          image_resource: 
+          image_resource:
             type: registry-image
             source:
               repository: python
@@ -131,7 +132,7 @@ jobs:
                 echo "Logging into Harbor..."
                 echo "Pushing snapshot-data artifact to harbor registry....."
                 oras push --plain-http --username "$USER" --password "$PASS" 192.168.174.130:8088/netdevops/batfish-snapshot:$TAG snapshot.tar.gz
-      
+
       - task: check-containerlab
         config:
           platform: linux
@@ -173,7 +174,7 @@ jobs:
                 apt-get update && apt-get install -y jq
                 USER=$(echo $SECRET | jq -r '.data.data.username')
                 PASS=$(echo $SECRET | jq -r '.data.data.password')
-                
+
                 # Read the tag from the previous task's output
                 TAG=$(cat tag-data/tag.txt)
                 echo "Using tag for snapshot-data artifact: $TAG........"
@@ -181,46 +182,56 @@ jobs:
                 # Pull the snapshot-data artifact from harbor registry
                 echo "Pulling snapshot-data artifact from harbor registry....."
                 oras pull --plain-http --username "$USER" --password "$PASS" 192.168.174.130:8088/netdevops/batfish-snapshot:$TAG
-                
+
                 tar -xzf snapshot.tar.gz
 
-                ls -l 
+                ls -l
                 ls -l bf_snapshot
 
                 # --- NEW: Debug and Export Paths ---
                 echo "📂 Contents of task root after extraction:"
                 ls -la
-                
+
                 # Export explicit absolute paths so Python doesn't have to guess
                 export BATFISH_SNAPSHOT_DIR="$(pwd)/bf_snapshot"
                 export BATFISH_RESULTS_DIR="$(pwd)/batfish_results"
-                
+
                 # Install pybatfish and run analysis
                 pip install pybatfish
                 cd net-devops-ai-repo/batfish/
                 python batfish_analysis.py
 
+                # Find the latest OSPF neighbor JSON file
+                LATEST_OSPF=$(find batfish_results/json -name "ospf_neighbors_*.json" -type f | sort | tail -n 1)
+
+                echo "Uploading OSPF Neighbor JSON..."
+
+                curl \
+                -X POST \
+                http://192.168.174.130:5000/api/upload-ospf \
+                -F "file=@${LATEST_OSPF}"
+
                 # --- NEW CODE: PUSH CSV AND JSON TO NEW HARBOR PROJECT ---
-                
+
                 # 1. Step back to the root of the task workspace where the results folder was created
                 cd ../../
                 mkdir -p batfish_results
-                
+
                 # 2. Verify the CSV and JSON files exist
                 echo "Packaging CSV and JSON results..."
                 ls -R batfish_results/
-                
+
                 # 3. Compress the results folder containing both CSV and JSON
                 tar -czf analysis_output.tar.gz batfish_results/
-                
+
                 # 4. Push to the NEW project "output_analysis" in Harbor
                 echo "Pushing analysis results to Harbor project: output_analysis..."
                 oras push --plain-http --username "$USER" --password "$PASS" \
                   192.168.174.130:8088/output_analysis/batfish-results:$TAG \
                   analysis_output.tar.gz
-                
+
                 echo "✅ CSV and JSON results successfully pushed to the output_analysis project!"
-                
+
   - name: get-harbor-latest-artifacts
     plan:
       - get: net-devops-ai-repo
@@ -273,7 +284,80 @@ jobs:
                 oras pull --plain-http --username "$USER" --password "$PASS" \
                   192.168.174.130:8088/output_analysis/batfish-results:$TAG
 
+                echo "✅ Successfully pulled and extracted the latest analysis results from Harbor!"
+                ls -l
+                tar -xzf analysis_output.tar.gz
+                ls -l batfish_results/json/
+
+  - name: model-analyse
+    plan:
+      - get: net-devops-ai-repo
+        trigger: true
+        passed: [get-harbor-latest-artifacts]
+      - task: model-analysis
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: python
+              tag: "3.11"
+          inputs:
+            - name: net-devops-ai-repo
+          params:
+            VAULT_TOKEN: ((vault_token))
+          run:
+            path: sh
+            args:
+              - -c
+              - |
+                set -e  # Exit immediately if a command exits with a non-zero status
+
+                # Check folder structure
+                ls -l
+                ls -l net-devops-ai-repo
+
+                # Install required Python packages
+                pip install pandas matplotlib seaborn
+
+                apt-get update && apt-get install -y jq
+
+                echo "Installing ORAS..."
+                curl -LO https://github.com/oras-project/oras/releases/download/v1.1.0/oras_1.1.0_linux_amd64.tar.gz
+                tar -xzf oras_1.1.0_linux_amd64.tar.gz
+                mv oras /usr/local/bin/
+
+                # 1. Fetch credentials from Vault (same as your previous jobs)
+                VAULT_ADDR=http://192.168.174.130:8200
+                SECRET=$(curl -s -H "X-Vault-Token: $VAULT_TOKEN" $VAULT_ADDR/v1/secret/data/harbor)
+                USER=$(echo $SECRET | jq -r '.data.data.username')
+                PASS=$(echo $SECRET | jq -r '.data.data.password')
+
+                # 2. Ask Harbor API for the latest artifact in the output_analysis project
+                # (We sort by push_time descending and grab just the top 1 result)
+                echo "Fetching latest tag from Harbor..."
+                LATEST_ARTIFACT_JSON=$(curl -s -u "$USER:$PASS" -X GET \
+                  "http://192.168.174.130:8088/api/v2.0/projects/output_analysis/repositories/batfish-results/artifacts?sort=-push_time&page_size=1")
+
+                # 3. Parse the tag name using jq
+                TAG=$(echo $LATEST_ARTIFACT_JSON | jq -r '.[0].tags[0].name')
+
+                echo "Successfully found latest Harbor tag: $TAG"
+
+                # 4. Now use ORAS to pull using that tag!
+                oras pull --plain-http --username "$USER" --password "$PASS" \
+                  192.168.174.130:8088/output_analysis/batfish-results:$TAG
+
                 ls -l
                 tar -xzf analysis_output.tar.gz
                 ls -l batfish_results/
+
+                FILE_NAME=$(ls batfish_results/json/*.json | head -n 1)
+
+                echo "Using JSON file for model analysis: $FILE_NAME"
+
+                # Run model analysis script
+                # Run model analysis script
+                curl -X POST http://192.168.174.130:5000/predict \
+                  -F "file=@${FILE_NAME}"
 
